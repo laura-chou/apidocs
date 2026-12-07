@@ -24,27 +24,73 @@ paths:
   /rescue-money:
     get:
       tags: [RescueMoney]
-      summary: Get All Players
-      operationId: getAllRescueMoneyPlayers
+      summary: Get paginated leaderboard
+      operationId: getRescueMoneyPlayers
+      description: Returns rank groups ordered by score. Tied scores share a rank and are grouped in players.
+      parameters:
+        - name: page
+          in: query
+          required: false
+          description: One-based page number.
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          description: Number of rank groups per page.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 10
+        - name: q
+          in: query
+          required: false
+          description: Case-insensitive player-name search.
+          schema:
+            type: string
+            maxLength: 20
       responses:
         '200':
           description: OK
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/RescueMoneyResponse'
+                $ref: '#/components/schemas/RescueMoneyPaginatedResponse'
               examples:
                 Response:
                   value:
                     status: 200
                     message: ""
                     data:
-                      - rank: 1
-                        money: "900"
-                        players: ["player1"]
-                      - rank: 2
-                        money: "800"
-                        players: ["player2", "player3"]
+                      items:
+                        - rank: 1
+                          money: "900"
+                          players: ["player1"]
+                        - rank: 2
+                          money: "800"
+                          players: ["player2", "player3"]
+                      top:
+                        - rank: 1
+                          money: "900"
+                          players: ["player1"]
+                        - rank: 2
+                          money: "800"
+                          players: ["player2", "player3"]
+                      page: 1
+                      limit: 10
+                      total: 2
+                      totalPages: 1
+                      totalPlayers: 3
+                      highestMoney: "900"
+        '400':
+          description: Invalid page, limit, or search query
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           description: Internal server error
           content:
@@ -87,6 +133,16 @@ paths:
       tags: [RescueMoney]
       summary: Create Player
       operationId: createRescueMoneyPlayer
+      description: Send the same idempotency key when retrying a score submission. A key can only be reused with the same player and score.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Client-generated key for safe score-submission retries. Body field submissionId is an equivalent fallback.
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9_-]{8,64}$'
+            example: "7e3f4a2c-7d1e-4e43-a6e4-2c3f1a2b3c4d"
       requestBody:
         required: true
         content:
@@ -95,13 +151,19 @@ paths:
               $ref: '#/components/schemas/RescueMoneyCreateRequest'
       responses:
         '200':
-          description: OK
+          description: OK, including replay of an already-processed key
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/CreatePlayerResponse'
         '400':
-          description: Invalid content type, player name, or score
+          description: Invalid content type, player name, score, or submission id
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Idempotency key was already used with different data
           content:
             application/json:
               schema:
@@ -485,6 +547,42 @@ components:
           items:
             $ref: '#/components/schemas/RescueMoneyItem'
 
+    RescueMoneyPaginatedResponse:
+      type: object
+      required: [status, message, data]
+      properties:
+        status: { type: integer, example: 200 }
+        message: { type: string, example: "" }
+        data:
+          type: object
+          required: [items, top, page, limit, total, totalPages, totalPlayers, highestMoney]
+          properties:
+            items:
+              type: array
+              description: Rank groups on the requested page.
+              items:
+                $ref: '#/components/schemas/RescueMoneyItem'
+            top:
+              type: array
+              description: Top three rank groups for the current search, independent of page.
+              items:
+                $ref: '#/components/schemas/RescueMoneyItem'
+            page: { type: integer, example: 1 }
+            limit: { type: integer, example: 10 }
+            total:
+              type: integer
+              description: Total rank groups matching the search.
+              example: 2
+            totalPages: { type: integer, example: 1 }
+            totalPlayers:
+              type: integer
+              description: Distinct players matching the search.
+              example: 3
+            highestMoney:
+              type: string
+              description: Highest score in the current search.
+              example: "900"
+
     RescueMoneyCreateRequest:
       type: object
       required: [player, money]
@@ -499,6 +597,11 @@ components:
           pattern: '^[1-9]\d*$'
           description: Positive integer score between 1 and 1000000000, represented as a string.
           example: "10000"
+        submissionId:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{8,64}$'
+          description: Optional fallback for the Idempotency-Key header.
+          example: "7e3f4a2c-7d1e-4e43-a6e4-2c3f1a2b3c4d"
 
     TurnChessPlayer:
       type: object
